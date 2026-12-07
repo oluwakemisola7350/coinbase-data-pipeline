@@ -1,0 +1,149 @@
+version: 2
+
+models:
+  - name: gold_market_metrics_hourly
+    description: >
+      Gold-level aggregate model containing hourly market metrics for each Coinbase trading product.
+      Each row represents one product per calendar date and UTC hour. It provides aggregated trading
+      volume, trade value, average execution price, volume-weighted average price (VWAP), price range,
+      and BUY/SELL volume metrics for market analysis.
+
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "total_trade_count > 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "total_size > 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "total_trade_value > 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "avg_trade_price > 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "vwap > 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "high_price > 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "low_price > 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "high_price >= low_price"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "buy_volume >= 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "sell_volume >= 0"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "buy_volume + sell_volume = total_size"
+
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "total_trade_value / total_size = vwap"
+
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - product_key
+              - date_key
+              - hour_start_utc
+            quote_columns: true
+
+    columns:
+      - name: product_key
+        description: >
+          Surrogate key identifying the Coinbase trading product, referencing the product dimension.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_key
+
+      - name: date_key
+        description: >
+          Surrogate key identifying the calendar date of the hourly aggregation, referencing the date dimension.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+
+      - name: hour_start_utc
+        description: >
+          UTC timestamp representing the beginning of the hourly aggregation window.
+        data_tests:
+          - not_null
+
+      - name: total_trade_count
+        description: >
+          Total number of executed trades recorded for the product during the hourly aggregation window.
+        data_tests:
+          - not_null
+
+      - name: total_size
+        description: >
+          Total quantity of the base asset traded during the hourly aggregation window.
+        data_tests:
+          - not_null
+
+      - name: total_trade_value
+        description: >
+          Aggregate notional value of executed trades, calculated as the sum of individual trade prices
+          multiplied by their respective trade sizes.
+        data_tests:
+          - not_null
+
+      - name: avg_trade_price
+        description: >
+          Arithmetic average of individual trade execution prices during the hourly aggregation window.
+        data_tests:
+          - not_null
+
+      - name: vwap
+        description: >
+          Volume-weighted average execution price, calculated by dividing total trade value by total traded size.
+        data_tests:
+          - not_null
+
+      - name: high_price
+        description: >
+          Highest individual trade execution price recorded during the hourly aggregation window.
+        data_tests:
+          - not_null
+
+      - name: low_price
+        description: >
+          Lowest individual trade execution price recorded during the hourly aggregation window.
+        data_tests:
+          - not_null
+
+      - name: buy_volume
+        description: >
+          Total base-asset quantity associated with BUY trades during the hourly aggregation window.
+        data_tests:
+          - not_null
+
+      - name: sell_volume
+        description: >
+          Total base-asset quantity associated with SELL trades during the hourly aggregation window.
+        data_tests:
+          - not_null
+

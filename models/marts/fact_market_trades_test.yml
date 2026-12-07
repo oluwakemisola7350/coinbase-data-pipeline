@@ -1,0 +1,55 @@
+version: 2
+
+models:
+  - name: fact_market_trades
+    description: >
+      "Fact table containing validated Coinbase executed market trades, enriched with product and calendar 
+       attributes from the product and date dimensions. Each row represents one executed trade, uniquely
+       identified by the composite business key (product_id, trade_id). The model provides the foundation
+       for detailed trade analysis and downstream hourlymarket aggregations"
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - product_id
+              - trade_id
+            quote_columns: true
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "price * size = trade_value"
+
+      - dbt_utils.expression_is_true:
+          description: "Execution price in the trading pair's quote currency"
+          arguments:
+            expression: "price > 0"
+
+      - dbt_utils.expression_is_true:
+          description: "Quantity of the base asset exchanged"
+          arguments: 
+            expression: "size > 0"
+            
+    columns:
+      - name: product_id
+        description: "Natural identifier of the Coinbase trading pair, e.g BTS-USD"
+        data_tests:
+          - not_null
+
+      - name: trade_id
+        description: "Coinbase identifier for an executed trade; unique within a product, not globally"
+        data_tests:
+          - not_null
+
+      - name: product_key
+        description: "Surrogate key referencing the product dimension"
+        data_tests:
+          - not_null
+
+      - name: date_key
+        description: "Surrogate date key referencing the date dimension, in YYYYMMDD format"
+        data_tests:
+          - not_null
+
+      - name: trade_value
+        description: "Notional value calculated as price multiplied by trade size"
+        data_tests:
+          - not_null

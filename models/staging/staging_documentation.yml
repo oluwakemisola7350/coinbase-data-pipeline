@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: stg_market_trades
+    description: "Staging model that standardises validated and deduplicated Coinbase trade records from the Silver
+                  layer, providing a consistent foundation for downstream dimensional and fact models"
+
+    columns:
+      - name: channel
+        description: "Coinbase WebSocket channel that supplied the message"
+
+      - name: source_timestamp
+        description: "Timestamp associated with the original WebSocket message"
+
+      - name: sequence_num
+        description: "Coinbase WebSocket sequence number"
+
+      - name: event_type
+        description: "Event type identifying the kind of WebSocket message received"
+
+      - name: product_id
+        description: "Trading pair, e.g. BTC-USD"
+
+      - name: trade_id
+        description: "Identifier assigned to an executed trade. It is unique within a product but not globally unique;
+                      the composite business key is (product_id, trade_id)"
+
+      - name: price
+        description: "Execution price of the trade, expressed in the quote currency of the trdaing pair, for example
+                      BTC-USD prices are expressed in USD"
+
+      - name: size
+        description: "Quantity of the asset traded"
+
+      - name: trade_time
+        description: "Timestamp when the trade occurred"
+
+      - name: side
+        description: "Trade side: BUY or SELL"
+
+      - name: source_file
+        description: "S3 source file from which the record originated"
+
+      - name: ingested_at
+        description: "Timestamp when the record was ingested into the pipeline"

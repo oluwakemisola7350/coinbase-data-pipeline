@@ -1,0 +1,13 @@
+version: 2
+
+sources:
+  - name: coinbase_silver
+    description: "Silver layer market trade data processed by the AWS Glue Pipeline and stored in Apache Iceberg tables."
+
+    database: coinbase_glue_catalog
+    schema: coinbase_lakehouse
+
+    tables:
+      - name: silver_market_trades
+        description: "Validated and deduplicated Coinbase executed market trades, serving as the primary source for 
+        downstream dbt staging, dimensional, and fact models"
