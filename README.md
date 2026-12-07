@@ -2,7 +2,7 @@
 
 A cloud-based data engineering platform for real-time cryptocurrency market trade data.
 
-[Explore the Live dbt Documentation →](#)
+[Explore the Live dbt Documentation →](https://oluwakemisola7350.github.io/coinbase-data-pipeline/)
 
 ---
 
