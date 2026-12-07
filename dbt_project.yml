@@ -1,7 +1,4 @@
-# Name your project! Project names should contain only lowercase characters
-# and underscores. A good package name should reflect your organization's
-# name or the intended use of these models
-name: 'coinbase-data-pipeline'
+name: 'coinbase_data_pipeline'
 version: '1.0.0'
 config-version: 2
 
@@ -35,7 +32,7 @@ clean-targets:         # directories to be removed by `dbt clean`
 # using the `{{ config(...) }}` macro.
 
 models:
-  coinbase-data-pipeline:
+  coinbase_data_pipeline:
     # Applies to all files under models/example/
     staging:
       +materialized: view
