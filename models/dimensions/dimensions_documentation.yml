@@ -1,0 +1,58 @@
+version: 2
+
+models: 
+  - name: dim_product
+    description: "Product dimension containing one record per unique Coinbase trading pair. It provides product identifiers
+                  and currency attributes for downstream fact-table analysis"
+
+    columns: 
+      - name: product_key
+        description: "Surrogate key identifying a product demension record"
+
+      - name: product_id
+        description: "Natural identifier of the Coinbase trading pair, such as BTC-USD"
+
+      - name: base_currency
+        description: "Asset being traded, such as BTC"
+
+      - name: quote_currency
+        description: "Currency used to price the base asset, such as USD"
+
+  - name: dim_date
+    description: "The model represents a calendar date dimension, containing one record per calendar date across the date
+                  range found in the trade data. It provides calendar attributes for time-based analysis of Coinbase
+                  trading activity"
+
+    columns:
+      - name: date_key
+        description: "Integer surrogate date key in YYYYMMDD format"
+
+      - name: full_date
+        description: "Actual calendar date"
+
+      - name: day_of_month
+        description: "Day number within the month (1-31)"
+
+      - name: day_name
+        description: "Name of the weekday"
+
+      - name: day_of_week
+        description: "Numeric representation of the weekday"
+
+      - name: week_of_year
+        description: "Week number within the calendar year"
+
+      - name: month_num
+        description: "Numeric month (1-12)"
+
+      - name: month_name
+        description: "Full name of the month"
+
+      - name: quarter
+        description: "Calendar quarter (1-4)"
+
+      - name: year
+        description: "Calendar year"
+
+      - name: is_weekend
+        description: "Boolean indictating whether the date falls on a weekend"
