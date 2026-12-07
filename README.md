@@ -100,7 +100,7 @@ The standalone dbt documentation website provides access to:
 * Data quality tests.
 * Model dependency graphs and lineage.
 
-[View the Live dbt Documentation →](#)
+[View the Live dbt Documentation →](https://oluwakemisola7350.github.io/coinbase-data-pipeline/)
 
 ---
 
