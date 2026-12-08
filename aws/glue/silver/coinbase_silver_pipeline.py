@@ -23,7 +23,7 @@ Ledger recovery after a failed ledger commit requires separate handling.
 """
 
 # ====================================
-# 1. Module Documentation and Imports
+# Module Documentation and Imports
 # ====================================
 
 import sys
@@ -45,7 +45,7 @@ from pyspark.sql.types import (
 
 
 # ===============================================
-# 2. Pipeline Configuration and Table References
+#  Pipeline Configuration and Table References
 # ===============================================
 
 logging.basicConfig(
@@ -105,7 +105,7 @@ def create_spark_session(warehouse_path: str) -> SparkSession:
 
 
 # ==================================
-# 3. Explicit Bronze Message Schema
+#  Explicit Bronze Message Schema
 # ==================================
 
 trade_schema = StructType([
@@ -126,11 +126,8 @@ event_schema = StructType([
             StructField(
                 "market_trades",
                 ArrayType(StringType()),
-                True
-            )
-        ]),
-        True
-    )
+                True)
+        ]), True)
 ])
 
 coinbase_schema = StructType([
@@ -142,7 +139,7 @@ coinbase_schema = StructType([
 
 
 # ========================================================
-# 4. Bronze Ingestion and Unprocessed-File Identification
+# Bronze Ingestion and Unprocessed-File Identification
 # ========================================================
 
 def get_unprocessed_files(
@@ -197,7 +194,7 @@ def read_bronze_batch(
 
 
 # ==========================================
-# 5. Bronze Message Metrics and Validation
+#  Bronze Message Metrics and Validation
 # ==========================================
 
 def compute_file_message_metrics(
@@ -240,13 +237,7 @@ def compute_file_message_metrics(
             F.coalesce(
                 F.size(
                     F.flatten(
-                        F.col("parsed_message.events.trades")
-                    )
-                ),
-                F.lit(0)
-            )
-        )
-        .otherwise(F.lit(0))
+                        F.col("parsed_message.events.trades"))),F.lit(0))).otherwise(F.lit(0))
     )
 
     return (
@@ -258,15 +249,13 @@ def compute_file_message_metrics(
             .alias("bronze_message_count"),
 
             F.sum(
-                F.when(malformed_condition, 1).otherwise(0)
-            )
+                F.when(malformed_condition, 1).otherwise(0))
             .cast("bigint")
             .alias("malformed_message_count"),
 
             F.sum(parsed_trade_count)
             .cast("bigint")
-            .alias("parsed_trade_count")
-        )
+            .alias("parsed_trade_count"))
     )
 
 
@@ -280,9 +269,7 @@ def validate_bronze_messages(
         .agg(
             F.sum("bronze_message_count").alias("total_messages"),
             F.sum("malformed_message_count").alias("malformed_messages"),
-            F.sum("parsed_trade_count").alias("parsed_trades")
-        )
-        .collect()[0]
+            F.sum("parsed_trade_count").alias("parsed_trades")).collect()[0]
     )
 
     total_messages = metrics["total_messages"] or 0
@@ -311,7 +298,7 @@ def validate_bronze_messages(
 
 
 # ============================================
-# 6. JSON Parsing and Market Trade Extraction
+#  JSON Parsing and Market Trade Extraction
 # ============================================
 
 def extract_market_trades(
@@ -323,15 +310,12 @@ def extract_market_trades(
         df_bronze_batch
         .filter(
             F.col("parsed_message").isNotNull()
-            & (F.col("parsed_message.channel") == "market_trades")
-        )
+            & (F.col("parsed_message.channel") == "market_trades"))
         .select(
             F.col("parsed_message.channel").alias("channel"),
             F.col("parsed_message.timestamp").alias("message_timestamp"),
             F.col("parsed_message.sequence_num").alias("sequence_num"),
-            F.explode(
-                F.col("parsed_message.events")
-            ).alias("event"),
+            F.explode(F.col("parsed_message.events")).alias("event"),
             "source_file",
             "ingested_at"
         )
@@ -344,9 +328,7 @@ def extract_market_trades(
             "message_timestamp",
             "sequence_num",
             "event_type",
-            F.explode(
-                F.col("event.trades")
-            ).alias("trade"),
+            F.explode(F.col("event.trades")).alias("trade"),
             "source_file",
             "ingested_at"
         )
@@ -354,7 +336,7 @@ def extract_market_trades(
 
 
 # =================================================
-# 7. Data Type Casting and Timestamp Normalization
+#  Data Type Casting and Timestamp Normalization
 # =================================================
 
 def cast_and_normalize_trades(
@@ -366,11 +348,7 @@ def cast_and_normalize_trades(
         df_extracted
         .select(
             "channel",
-
-            F.to_timestamp(
-                F.col("message_timestamp")
-            ).alias("source_timestamp"),
-
+            F.to_timestamp(F.col("message_timestamp")).alias("source_timestamp"),
             "sequence_num",
             "event_type",
 
@@ -385,14 +363,8 @@ def cast_and_normalize_trades(
             .cast("decimal(18,8)")
             .alias("size"),
 
-            F.to_timestamp(
-                F.col("trade.time")
-            ).alias("trade_time"),
-
-            F.upper(
-                F.trim(F.col("trade.side"))
-            ).alias("side"),
-
+            F.to_timestamp(F.col("trade.time")).alias("trade_time"),
+            F.upper(F.trim(F.col("trade.side"))).alias("side"),
             "source_file",
             "ingested_at"
         )
@@ -400,7 +372,7 @@ def cast_and_normalize_trades(
 
 
 # ==================================
-# 8. Silver Data-Quality Validation
+#  Silver Data-Quality Validation
 # ==================================
 
 def validate_silver_quality(
@@ -437,30 +409,18 @@ def validate_silver_quality(
             F.sum(
                 F.when(
                     (F.col("price") <= 0)
-                    | (F.col("size") <= 0),
-                    1
-                ).otherwise(0)
-            ).alias("non_positive_amounts"),
+                    | (F.col("size") <= 0), 1).otherwise(0)).alias("non_positive_amounts"),
 
             F.sum(
                 F.when(
                     (F.trim(F.col("trade_id")) == "")
-                    | (~F.col("trade_id").rlike("^[0-9]+$")),
-                    1
-                ).otherwise(0)
-            ).alias("invalid_trade_ids"),
+                    | (~F.col("trade_id").rlike("^[0-9]+$")),1).otherwise(0)).alias("invalid_trade_ids"),
 
             F.sum(
                 F.when(
                     F.col("trade_time") > (
-                        F.current_timestamp()
-                        + F.expr("INTERVAL 5 MINUTES")
-                    ),
-                    1
-                ).otherwise(0)
-            ).alias("future_timestamps")
-        )
-        .collect()[0]
+                    F.current_timestamp() + F.expr("INTERVAL 5 MINUTES")), 1).otherwise(0)).alias("future_timestamps")
+        ).collect()[0]
     )
 
     total_rows = metrics["total_rows"]
@@ -494,7 +454,7 @@ def validate_silver_quality(
 
 
 # ====================================================
-# 9. Deduplication and Deterministic Record Selection
+#  Deduplication and Deterministic Record Selection
 # ====================================================
 
 def deduplicate_trades(
@@ -515,24 +475,17 @@ def deduplicate_trades(
         .partitionBy("product_id", "trade_id")
         .orderBy(
             F.when(
-                F.col("event_type") == "update",
-                1
-            ).otherwise(2).asc(),
-
+                F.col("event_type") == "update", 1).otherwise(2).asc(),
             F.col("source_timestamp").desc_nulls_last(),
             F.col("ingested_at").desc_nulls_last(),
-            F.col("source_file").asc()
-        )
+            F.col("source_file").asc())
     )
 
     before_count = df_silver_typed.count()
 
     df_silver_dedup = (
         df_silver_typed
-        .withColumn(
-            "rn",
-            F.row_number().over(window_spec)
-        )
+        .withColumn("rn", F.row_number().over(window_spec))
         .filter(F.col("rn") == 1)
         .drop("rn")
         .cache()
@@ -582,7 +535,7 @@ def validate_deduplication(
 
 
 # ==========================================
-# 10. Existing Silver Business Key Detection
+#   Existing Silver Business Key Detection
 # ==========================================
 
 def detect_new_silver_trades(
@@ -597,8 +550,7 @@ def detect_new_silver_trades(
         .select(
             "product_id",
             "trade_id"
-        )
-        .distinct()
+        ).distinct()
     )
 
     return df_silver_dedup.join(
@@ -609,7 +561,7 @@ def detect_new_silver_trades(
 
 
 # =============================
-# 11. Incremental Silver Write
+#   Incremental Silver Write
 # =============================
 
 def write_silver_trades(
@@ -639,7 +591,7 @@ def write_silver_trades(
 
 
 # ============================
-# 12. Processing Ledger Write
+#   Processing Ledger Write
 # ============================
 
 def write_processing_ledger(
@@ -681,23 +633,19 @@ def write_processing_ledger(
 
             F.coalesce(
                 F.col("bronze_message_count"),
-                F.lit(0)
-            ).cast("bigint").alias("bronze_message_count"),
+                F.lit(0)).cast("bigint").alias("bronze_message_count"),
 
             F.coalesce(
                 F.col("parsed_trade_count"),
-                F.lit(0)
-            ).cast("bigint").alias("parsed_trade_count"),
+                F.lit(0)).cast("bigint").alias("parsed_trade_count"),
 
             F.coalesce(
                 F.col("valid_trade_count"),
-                F.lit(0)
-            ).cast("bigint").alias("valid_trade_count"),
+                F.lit(0)).cast("bigint").alias("valid_trade_count"),
 
             F.coalesce(
                 F.col("new_trade_count"),
-                F.lit(0)
-            ).cast("bigint").alias("new_trade_count"),
+                F.lit(0)).cast("bigint").alias("new_trade_count"),
 
             F.lit("SUCCESS").alias("status")
         )
@@ -714,7 +662,7 @@ def write_processing_ledger(
 
 
 # ==================================================================
-# 13. Pipeline Orchestration, Failure Handling and Resource Cleanup
+#   Pipeline Orchestration, Failure Handling and Resource Cleanup
 # ==================================================================
 
 def run_silver_pipeline(
@@ -730,7 +678,7 @@ def run_silver_pipeline(
 
     try:
 
-        # Step 1: Identify unprocessed Bronze files
+        # Identify unprocessed Bronze files
 
         df_unprocessed_files = get_unprocessed_files(
             spark,
@@ -754,7 +702,7 @@ def run_silver_pipeline(
 
             return
 
-        # Step 2: Read and parse Bronze records
+        # Read and parse Bronze records
 
         df_bronze_batch = read_bronze_batch(
             spark,
@@ -762,38 +710,38 @@ def run_silver_pipeline(
             df_unprocessed_files
         ).cache()
 
-        # Step 3: Calculate file metrics
+        #  Calculate file metrics
 
         df_file_msg_metrics = compute_file_message_metrics(
             df_bronze_batch
         )
 
-        # Step 4: Validate Bronze messages
+        #  Validate Bronze messages
 
         validate_bronze_messages(
             df_file_msg_metrics
         )
 
-        # Step 5: Extract market trades
+        # Extract market trades
 
         df_extracted = extract_market_trades(
             df_bronze_batch
         )
 
-        # Step 6: Normalize data types
+        # Normalize data types
 
         df_silver_typed = cast_and_normalize_trades(
             df_extracted
         )
 
-        # Step 7: Validate all extracted trade records
+        # Validate all extracted trade records
         # This happens BEFORE deduplication.
 
         validate_silver_quality(
             df_silver_typed
         )
 
-        # Step 8: Deduplicate within the incoming batch
+        # Deduplicate within the incoming batch
 
         (
             df_silver_dedup,
@@ -803,7 +751,7 @@ def run_silver_pipeline(
             df_silver_typed
         )
 
-        # Step 9: Verify deduplication
+        # Verify deduplication
 
         validate_deduplication(
             df_silver_dedup,
@@ -811,7 +759,7 @@ def run_silver_pipeline(
             after_count
         )
 
-        # Step 10: Calculate valid trade counts per file
+        # Calculate valid trade counts per file
 
         df_valid_per_file = (
             df_silver_dedup
@@ -823,7 +771,7 @@ def run_silver_pipeline(
             )
         )
 
-        # Step 11: Identify trades not already in Silver
+        # Identify trades not already in Silver
 
         df_silver_new = detect_new_silver_trades(
             spark,
@@ -838,8 +786,8 @@ def run_silver_pipeline(
             new_silver_count
         )
 
-        # Step 12: Calculate new trades per file
-        # Materialize BEFORE the Silver commit.
+        # Calculate new trades per file
+        # Materialize before Silver commit.
 
         df_new_per_file = (
             df_silver_new
@@ -870,7 +818,7 @@ def run_silver_pipeline(
             "Per-file new trade metrics preserved independently."
         )
 
-        # Step 13: Commit Silver FIRST
+        # Commit Silver first
 
         write_silver_trades(
             df_silver_new,
@@ -878,7 +826,7 @@ def run_silver_pipeline(
             new_silver_count
         )
 
-        # Step 14: Commit processing ledger SECOND
+        # Commit processing ledger SECOND
 
         write_processing_ledger(
             df_unprocessed_files,
@@ -918,7 +866,7 @@ def run_silver_pipeline(
 
 
 # ===================================
-# 14. Pipeline Execution Entry Point
+#   Pipeline Execution Entry Point
 # ===================================
 
 def main() -> None:
