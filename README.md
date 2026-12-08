@@ -199,10 +199,10 @@ coinbase-data-pipeline/
 ├── tests/
 │   └── .gitkeep
 │
-docs/
-├── index.html
-├── assets/
-└── info_schema/
+├── docs/
+│   ├── index.html
+│   ├── assets/
+│   └── info_schema/
 │
 ├── .vscode/
 │   └── extensions.json
