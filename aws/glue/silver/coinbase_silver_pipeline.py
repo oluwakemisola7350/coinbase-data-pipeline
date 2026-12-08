@@ -222,11 +222,8 @@ def compute_file_message_metrics(
         F.col("parsed_message").isNull()
         | F.col("parsed_message.channel").isNull()
         | F.col("parsed_message.timestamp").isNull()
-        | (
-            (F.col("parsed_message.channel") == "market_trades")
-            & (
-                F.col("parsed_message.events").isNull()
-                | event_is_malformed
+        | ((F.col("parsed_message.channel") == "market_trades") & (F.col("parsed_message.events").isNull()
+        | event_is_malformed
             )
         )
     )
