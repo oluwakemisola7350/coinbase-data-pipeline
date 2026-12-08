@@ -199,8 +199,10 @@ coinbase-data-pipeline/
 ├── tests/
 │   └── .gitkeep
 │
-├── docs/
-│   └── Generated dbt documentation website
+docs/
+├── index.html
+├── assets/
+└── info_schema/
 │
 ├── .vscode/
 │   └── extensions.json
