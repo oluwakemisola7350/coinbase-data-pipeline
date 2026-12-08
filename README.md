@@ -1,16 +1,20 @@
 # Coinbase Data Pipeline
 
-A cloud-based data engineering platform for real-time cryptocurrency market trade data.
+An end-to-end cloud data engineering project that ingests cryptocurrency market trade events from Coinbase Advanced Trade and processes them through an Apache Iceberg lakehouse before transforming curated data into analytical models.
 
-[Explore the Live dbt Documentation →](https://oluwakemisola7350.github.io/coinbase-data-pipeline/)
+[**Explore the Live dbt Documentation →**](https://oluwakemisola7350.github.io/coinbase-data-pipeline/)
 
 ---
 
 ## Project Overview
 
-The **Coinbase Data Pipeline** ingests cryptocurrency market trade messages from Coinbase Advanced Trade, stores raw events in Amazon S3, processes them through AWS Glue and Apache Iceberg, and transforms curated data into analytical models using dbt. 
+The Coinbase Data Pipeline demonstrates an end-to-end data engineering workflow built around AWS, Apache Iceberg, Databricks, and dbt.
 
-The platform demonstrates an end-to-end data engineering workflow, with an emphasis on data quality, incremental processing, deduplication, dimensional modelling, and documentation.
+The project captures real-time market trade messages for BTC-USD, ETH-USD, and SOL-USD from the Coinbase Advanced Trade WebSocket. Raw messages are stored in Amazon S3, processed into Bronze and Silver Iceberg tables using AWS Glue, and exposed through Databricks Unity Catalog for downstream transformation.
+
+The final analytical layer is developed with dbt, producing dimensional models, trade-level fact data, and hourly market metrics.
+
+The project focuses on reliable data processing, incremental execution, data quality, deduplication, dimensional modelling, and maintainable documentation.
 
 ---
 
@@ -19,123 +23,224 @@ The platform demonstrates an end-to-end data engineering workflow, with an empha
 ### Data Flow
 
 ```text
-Coinbase Advanced Trade WebSocket 
-  ──▶ Amazon S3 
-    ──▶ AWS Glue 
-      ──▶ Apache Iceberg 
-        ──▶ Databricks Unity Catalog 
-          ──▶ dbt Cloud 
-            ──▶ Gold Analytical Models
+Coinbase Advanced Trade WebSocket
+              |
+              v
+         Amazon S3
+          Raw Data
+              |
+              v
+          AWS Glue
+       Apache Spark
+              |
+              v
+      Apache Iceberg
+       Bronze Layer
+              |
+              v
+      Apache Iceberg
+       Silver Layer
+              |
+              v
+    Databricks Unity Catalog
+              |
+              v
+           dbt Cloud
+              |
+              v
+       Gold Analytical Models
 ```
 
 ### Technology Stack
 
 | Component | Technology |
-| :--- | :--- |
-| **Data Source** | Coinbase Advanced Trade WebSocket |
-| **Object Storage** | Amazon S3 |
-| **Data Processing** | AWS Glue, Apache Spark |
-| **Table Format** | Apache Iceberg |
-| **Data Catalogue** | AWS Glue Data Catalog |
-| **Lakehouse Analytics** | Databricks, Unity Catalog |
-| **Transformation** | dbt |
-| **Version Control** | Git, GitHub |
-| **Documentation** | dbt Docs, GitHub Pages |
+|---|---|
+| Data Source | Coinbase Advanced Trade WebSocket |
+| Object Storage | Amazon S3 |
+| Data Processing | AWS Glue, Apache Spark |
+| Table Format | Apache Iceberg |
+| Data Catalog | AWS Glue Data Catalog |
+| Lakehouse Integration | Databricks Unity Catalog |
+| Transformation | dbt Cloud |
+| Version Control | Git, GitHub |
+| Documentation | dbt Docs, GitHub Pages |
 
 ---
 
 ## Data Pipeline
 
 ### 1. Data Ingestion
-* Consumes market trade events from Coinbase Advanced Trade WebSocket.
-* Captures `BTC-USD`, `ETH-USD`, and `SOL-USD` trading pairs.
-* Stores raw JSON messages in Amazon S3.
+
+- Connects to the Coinbase Advanced Trade WebSocket.
+- Subscribes to market trade events for BTC-USD, ETH-USD, and SOL-USD.
+- Captures raw JSON messages.
+- Writes ingested messages to Amazon S3 in JSONL format.
+
+The ingestion implementation is maintained in the lakehouse development notebook.
 
 ### 2. Bronze Layer
-* Retains raw ingested messages.
-* Tracks source files and ingestion timestamps.
-* Provides a foundation for downstream processing.
+
+- Retains raw ingested market messages in Apache Iceberg.
+- Preserves the original message payload.
+- Tracks source-file information and ingestion timestamps.
+- Provides the raw foundation for downstream transformations.
 
 ### 3. Silver Layer
-* Parses raw market trade events.
-* Applies data quality validation.
-* Handles duplicate records and business-key deduplication.
-* Uses a processed-file ledger to support incremental processing and avoid reprocessing successfully completed files.
+
+The AWS Glue Silver pipeline transforms Bronze messages into validated, structured market trade records.
+
+Key processing operations include:
+
+- Parsing nested WebSocket message structures.
+- Validating required fields and trade values.
+- Rejecting malformed or invalid records.
+- Deduplicating records using the product and trade identifiers.
+- Identifying previously unseen business keys.
+- Tracking successfully processed source files through a processing ledger.
+
+The processing ledger supports incremental execution and prevents successfully processed files from being unnecessarily reprocessed.
 
 ### 4. Gold Layer
-* Builds analytical models using dbt.
-* Implements dimensional modelling.
-* Provides fact and dimension tables for downstream analytical workloads.
+
+The analytical layer is built using dbt and follows a dimensional modelling approach.
+
+It provides reusable fact and dimension models alongside aggregated hourly market metrics.
 
 ---
 
 ## dbt Models
 
 | Model | Description |
-| :--- | :--- |
-| `stg_market_trades` | Stages and prepares validated market trade records. |
+|---|---|
+| `stg_market_trades` | Prepares Silver market trade records for downstream modelling. |
 | `dim_product` | Provides product-level dimensional attributes. |
 | `dim_date` | Provides date-related dimensional attributes. |
-| `fact_market_trades` | Stores trade-level analytical records. |
+| `fact_market_trades` | Represents individual market trade records for analytical queries. |
 | `gold_market_metrics_hourly` | Aggregates market trade metrics at an hourly grain. |
+
+### dbt Dependencies
+
+The project uses:
+
+- `dbt_date` for date-related modelling utilities.
+- `dbt_utils` for reusable dbt transformations and testing utilities.
+
+Package definitions are maintained in `packages.yml`, with resolved dependency information recorded in `package-lock.yml`.
 
 ---
 
 ## Data Quality and Testing
 
-The dbt project incorporates:
-* Source and model documentation.
-* Schema and data integrity tests.
-* Referential integrity checks.
-* Uniqueness and nullability validations.
-* Model-level testing and dependency documentation.
+Data quality is addressed across the processing and transformation layers.
 
----
+**AWS Glue processing**
+- Required-field validation.
+- Positive price and trade-size checks.
+- Trade identifier validation.
+- Trade timestamp validation.
+- Business-key deduplication.
+- File-level processing checkpoints.
 
-## Documentation
-
-The standalone dbt documentation website provides access to:
-* Model and column descriptions.
-* Source definitions.
-* Data quality tests.
-* Model dependency graphs and lineage.
-
-[View the Live dbt Documentation →](https://oluwakemisola7350.github.io/coinbase-data-pipeline/)
+**dbt**
+- Schema and data integrity tests.
+- Uniqueness and nullability checks.
+- Referential integrity validation.
+- Model and column documentation.
+- Source definitions and model lineage.
 
 ---
 
 ## Engineering Considerations
 
-The implementation addresses several practical data engineering concerns:
-* Incremental processing and idempotency.
-* File-level processing checkpoints.
-* Business-key deduplication.
-* Data quality validation.
-* Separation of raw, refined, and analytical data layers.
-* Version-controlled transformation logic.
+The implementation demonstrates several practical data engineering principles:
+
+- Separation of raw, refined, and analytical data layers.
+- Incremental file processing.
+- Idempotency considerations.
+- Business-key deduplication.
+- Data quality enforcement.
+- Processing checkpoints and execution tracking.
+- Apache Iceberg table management.
+- Dimensional modelling.
+- Version-controlled transformation logic.
 
 ---
 
 ## Repository Structure
 
-The repository contains dbt models, macros, tests, project configuration, package definitions, and the generated static documentation website.
-
 ```text
-├── models/             # Staging, dimensional, fact, and gold analytical models
-├── macros/             # Reusable Jinja logic and custom tests
-├── tests/              # Singular data quality tests
-├── docs/               # Generated static dbt documentation website (GitHub Pages)
-├── dbt_project.yml     # dbt project configuration
-└── packages.yml        # dbt package definitions
+coinbase-data-pipeline/
+│
+├── aws/
+│   └── glue/
+│       ├── notebooks/
+│       │   └── coinbase_lakehouse_development.ipynb
+│       │
+│       └── silver/
+│           └── coinbase_silver_pipeline.py
+│
+├── models/
+│   ├── staging/
+│   │   ├── stg_market_trades.sql
+│   │   ├── sources.yml
+│   │   └── staging_documentation.yml
+│   │
+│   ├── dimensions/
+│   │   ├── dim_date.sql
+│   │   ├── dim_product.sql
+│   │   └── dimensions_documentation.yml
+│   │
+│   └── marts/
+│       ├── fact_market_trades.sql
+│       ├── fact_market_trades_test.yml
+│       ├── gold_market_metrics_hourly.sql
+│       └── gold_market_metrics_hourly_tests.yml
+│
+├── tests/
+│   └── .gitkeep
+│
+├── docs/
+│   └── Generated dbt documentation website
+│
+├── .vscode/
+│   └── extensions.json
+│
+├── .gitignore
+├── dbt_project.yml
+├── packages.yml
+├── package-lock.yml
+└── README.md
 ```
+
+---
+
+## Documentation
+
+The generated dbt documentation website provides an interactive view of the transformation project, including:
+
+- Model and column descriptions.
+- Source definitions.
+- Data quality tests.
+- Model dependencies and lineage.
+
+[**View the Live dbt Documentation →**](https://oluwakemisola7350.github.io/coinbase-data-pipeline/)
 
 ---
 
 ## Project Status
 
-The ingestion, Bronze and Silver processing layers, Databricks integration, dbt transformations, and standalone documentation website have been implemented.
+The project includes:
+
+- Coinbase WebSocket market trade ingestion.
+- Amazon S3 raw data storage.
+- Bronze and Silver Apache Iceberg processing.
+- AWS Glue and Databricks Unity Catalog integration.
+- dbt staging, dimensional, and analytical models.
+- Data quality tests and model documentation.
+- Published dbt documentation through GitHub Pages.
 
 ---
 
 **Project:** Coinbase Data Pipeline  
-**Focus:** Cloud Data Engineering, Lakehouse Architecture, Data Quality, and Analytics Engineering
+**Focus:** Cloud Data Engineering · AWS · Apache Iceberg · Lakehouse Architecture · Analytics Engineering
+
