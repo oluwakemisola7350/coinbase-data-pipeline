@@ -19,11 +19,12 @@ Commit order:
 Silver FIRST -> Processing Ledger SECOND.
 
 The Silver business-key check prevents duplicate Silver appends on retry.
-Ledger recovery after a failed ledger commit requires separate handling.
+If the Silver commit succeeds but the ledger commit fails, a retry
+recognizes the existing Silver keys and completes ledger processing.
 """
 
 # ====================================
-# Module Documentation and Imports
+#  Module Documentation and Imports
 # ====================================
 
 import sys
@@ -33,6 +34,7 @@ from awsglue.utils import getResolvedOptions
 from awsglue.context import GlueContext
 from awsglue.job import Job
 
+from pyspark import SparkConf, SparkContext
 from pyspark.sql import DataFrame, SparkSession, functions as F
 from pyspark.sql.window import Window
 from pyspark.sql.types import (
@@ -74,38 +76,56 @@ SILVER_TABLE = args["SILVER_TABLE"]
 LEDGER_TABLE = args["LEDGER_TABLE"]
 
 
-def create_spark_session(warehouse_path: str) -> SparkSession:
-    """Initializes Spark with the AWS Glue Iceberg catalog."""
+def create_spark_session(
+    warehouse_path: str
+) -> tuple:
+    """Initializes Spark and Glue with the AWS Glue Iceberg catalog."""
 
-    return (
-        SparkSession.builder
-        .appName("coinbase_silver_pipeline")
-        .config(
-            "spark.sql.extensions",
-            "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
-        )
-        .config(
-            "spark.sql.catalog.glue_iceberg",
-            "org.apache.iceberg.spark.SparkCatalog"
-        )
-        .config(
-            "spark.sql.catalog.glue_iceberg.warehouse",
-            warehouse_path
-        )
-        .config(
-            "spark.sql.catalog.glue_iceberg.catalog-impl",
-            "org.apache.iceberg.aws.glue.GlueCatalog"
-        )
-        .config(
-            "spark.sql.catalog.glue_iceberg.io-impl",
-            "org.apache.iceberg.aws.s3.S3FileIO"
-        )
-        .getOrCreate()
+    conf = SparkConf()
+
+    conf.setAppName("coinbase_silver_pipeline")
+
+    conf.set(
+        "spark.sql.extensions",
+        "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
     )
+
+    conf.set(
+        "spark.sql.catalog.glue_iceberg",
+        "org.apache.iceberg.spark.SparkCatalog"
+    )
+
+    conf.set(
+        "spark.sql.catalog.glue_iceberg.warehouse",
+        warehouse_path
+    )
+
+    conf.set(
+        "spark.sql.catalog.glue_iceberg.catalog-impl",
+        "org.apache.iceberg.aws.glue.GlueCatalog"
+    )
+
+    conf.set(
+        "spark.sql.catalog.glue_iceberg.io-impl",
+        "org.apache.iceberg.aws.s3.S3FileIO"
+    )
+
+    conf.set(
+        "spark.sql.session.timeZone",
+        "UTC"
+    )
+
+    sc = SparkContext.getOrCreate(conf=conf)
+
+    glue_context = GlueContext(sc)
+
+    spark = glue_context.spark_session
+
+    return spark, glue_context
 
 
 # ==================================
-#  Explicit Bronze Message Schema
+# Explicit Bronze Message Schema
 # ==================================
 
 trade_schema = StructType([
@@ -126,8 +146,11 @@ event_schema = StructType([
             StructField(
                 "market_trades",
                 ArrayType(StringType()),
-                True)
-        ]), True)
+                True
+            )
+        ]),
+        True
+    )
 ])
 
 coinbase_schema = StructType([
@@ -194,7 +217,7 @@ def read_bronze_batch(
 
 
 # ==========================================
-#  Bronze Message Metrics and Validation
+# Bronze Message Metrics and Validation
 # ==========================================
 
 def compute_file_message_metrics(
@@ -222,8 +245,11 @@ def compute_file_message_metrics(
         F.col("parsed_message").isNull()
         | F.col("parsed_message.channel").isNull()
         | F.col("parsed_message.timestamp").isNull()
-        | ((F.col("parsed_message.channel") == "market_trades") & (F.col("parsed_message.events").isNull()
-        | event_is_malformed
+        | (
+            (F.col("parsed_message.channel") == "market_trades")
+            & (
+                F.col("parsed_message.events").isNull()
+                | event_is_malformed
             )
         )
     )
@@ -234,7 +260,13 @@ def compute_file_message_metrics(
             F.coalesce(
                 F.size(
                     F.flatten(
-                        F.col("parsed_message.events.trades"))),F.lit(0))).otherwise(F.lit(0))
+                        F.col("parsed_message.events.trades")
+                    )
+                ),
+                F.lit(0)
+            )
+        )
+        .otherwise(F.lit(0))
     )
 
     return (
@@ -246,13 +278,15 @@ def compute_file_message_metrics(
             .alias("bronze_message_count"),
 
             F.sum(
-                F.when(malformed_condition, 1).otherwise(0))
+                F.when(malformed_condition, 1).otherwise(0)
+            )
             .cast("bigint")
             .alias("malformed_message_count"),
 
             F.sum(parsed_trade_count)
             .cast("bigint")
-            .alias("parsed_trade_count"))
+            .alias("parsed_trade_count")
+        )
     )
 
 
@@ -266,7 +300,9 @@ def validate_bronze_messages(
         .agg(
             F.sum("bronze_message_count").alias("total_messages"),
             F.sum("malformed_message_count").alias("malformed_messages"),
-            F.sum("parsed_trade_count").alias("parsed_trades")).collect()[0]
+            F.sum("parsed_trade_count").alias("parsed_trades")
+        )
+        .collect()[0]
     )
 
     total_messages = metrics["total_messages"] or 0
@@ -295,7 +331,7 @@ def validate_bronze_messages(
 
 
 # ============================================
-#  JSON Parsing and Market Trade Extraction
+# JSON Parsing and Market Trade Extraction
 # ============================================
 
 def extract_market_trades(
@@ -307,12 +343,15 @@ def extract_market_trades(
         df_bronze_batch
         .filter(
             F.col("parsed_message").isNotNull()
-            & (F.col("parsed_message.channel") == "market_trades"))
+            & (F.col("parsed_message.channel") == "market_trades")
+        )
         .select(
             F.col("parsed_message.channel").alias("channel"),
             F.col("parsed_message.timestamp").alias("message_timestamp"),
             F.col("parsed_message.sequence_num").alias("sequence_num"),
-            F.explode(F.col("parsed_message.events")).alias("event"),
+            F.explode(
+                F.col("parsed_message.events")
+            ).alias("event"),
             "source_file",
             "ingested_at"
         )
@@ -325,7 +364,9 @@ def extract_market_trades(
             "message_timestamp",
             "sequence_num",
             "event_type",
-            F.explode(F.col("event.trades")).alias("trade"),
+            F.explode(
+                F.col("event.trades")
+            ).alias("trade"),
             "source_file",
             "ingested_at"
         )
@@ -333,7 +374,7 @@ def extract_market_trades(
 
 
 # =================================================
-#  Data Type Casting and Timestamp Normalization
+# Data Type Casting and Timestamp Normalization
 # =================================================
 
 def cast_and_normalize_trades(
@@ -345,7 +386,11 @@ def cast_and_normalize_trades(
         df_extracted
         .select(
             "channel",
-            F.to_timestamp(F.col("message_timestamp")).alias("source_timestamp"),
+
+            F.to_timestamp(
+                F.col("message_timestamp")
+            ).alias("source_timestamp"),
+
             "sequence_num",
             "event_type",
 
@@ -360,8 +405,14 @@ def cast_and_normalize_trades(
             .cast("decimal(18,8)")
             .alias("size"),
 
-            F.to_timestamp(F.col("trade.time")).alias("trade_time"),
-            F.upper(F.trim(F.col("trade.side"))).alias("side"),
+            F.to_timestamp(
+                F.col("trade.time")
+            ).alias("trade_time"),
+
+            F.upper(
+                F.trim(F.col("trade.side"))
+            ).alias("side"),
+
             "source_file",
             "ingested_at"
         )
@@ -369,7 +420,7 @@ def cast_and_normalize_trades(
 
 
 # ==================================
-#  Silver Data-Quality Validation
+# Silver Data-Quality Validation
 # ==================================
 
 def validate_silver_quality(
@@ -411,12 +462,12 @@ def validate_silver_quality(
             F.sum(
                 F.when(
                     (F.trim(F.col("trade_id")) == "")
-                    | (~F.col("trade_id").rlike("^[0-9]+$")),1).otherwise(0)).alias("invalid_trade_ids"),
+                    | (~F.col("trade_id").rlike("^[0-9]+$")), 1).otherwise(0)).alias("invalid_trade_ids"),
 
             F.sum(
                 F.when(
-                    F.col("trade_time") > (
-                    F.current_timestamp() + F.expr("INTERVAL 5 MINUTES")), 1).otherwise(0)).alias("future_timestamps")
+                    F.col("trade_time") > (F.current_timestamp() + F.expr("INTERVAL 5 MINUTES")), 1).otherwise(0)
+            ).alias("future_timestamps")
         ).collect()[0]
     )
 
@@ -440,9 +491,7 @@ def validate_silver_quality(
         or invalid_trade_ids > 0
         or future_timestamps > 0
     ):
-        raise ValueError(
-            f"Silver Quality Gate FAILED: {metrics}"
-        )
+        raise ValueError(f"Silver Quality Gate FAILED: {metrics}")
 
     logger.info(
         "Silver Quality Gate PASSED: %d valid trade records.",
@@ -451,7 +500,7 @@ def validate_silver_quality(
 
 
 # ====================================================
-#  Deduplication and Deterministic Record Selection
+# Deduplication and Deterministic Record Selection
 # ====================================================
 
 def deduplicate_trades(
@@ -473,9 +522,11 @@ def deduplicate_trades(
         .orderBy(
             F.when(
                 F.col("event_type") == "update", 1).otherwise(2).asc(),
+
             F.col("source_timestamp").desc_nulls_last(),
             F.col("ingested_at").desc_nulls_last(),
-            F.col("source_file").asc())
+            F.col("source_file").asc()
+        )
     )
 
     before_count = df_silver_typed.count()
@@ -517,9 +568,7 @@ def validate_deduplication(
         or metrics["total_rows"] != metrics["unique_keys"]
         or metrics["total_rows"] != after_count
     ):
-        raise ValueError(
-            f"Deduplication validation FAILED: {metrics}"
-        )
+        raise ValueError(f"Deduplication validation FAILED: {metrics}")
 
     removed_count = before_count - after_count
 
@@ -532,7 +581,7 @@ def validate_deduplication(
 
 
 # ==========================================
-#   Existing Silver Business Key Detection
+# Existing Silver Business Key Detection
 # ==========================================
 
 def detect_new_silver_trades(
@@ -547,7 +596,8 @@ def detect_new_silver_trades(
         .select(
             "product_id",
             "trade_id"
-        ).distinct()
+        )
+        .distinct()
     )
 
     return df_silver_dedup.join(
@@ -558,7 +608,7 @@ def detect_new_silver_trades(
 
 
 # =============================
-#   Incremental Silver Write
+# Incremental Silver Write
 # =============================
 
 def write_silver_trades(
@@ -569,10 +619,7 @@ def write_silver_trades(
     """Appends unseen trades to the Silver Iceberg table."""
 
     if new_silver_count > 0:
-
-        df_silver_new.writeTo(
-            silver_table
-        ).append()
+        df_silver_new.writeTo(silver_table).append()
 
         logger.info(
             "Appended %d new trades to %s.",
@@ -581,14 +628,11 @@ def write_silver_trades(
         )
 
     else:
-
-        logger.info(
-            "No unseen business keys. Silver append skipped."
-        )
+        logger.info("No unseen business keys. Silver append skipped.")
 
 
 # ============================
-#   Processing Ledger Write
+# Processing Ledger Write
 # ============================
 
 def write_processing_ledger(
@@ -627,30 +671,30 @@ def write_processing_ledger(
             "source_file",
 
             F.current_timestamp().alias("processed_at"),
-
             F.coalesce(
                 F.col("bronze_message_count"),
                 F.lit(0)).cast("bigint").alias("bronze_message_count"),
 
             F.coalesce(
                 F.col("parsed_trade_count"),
-                F.lit(0)).cast("bigint").alias("parsed_trade_count"),
+                F.lit(0)
+            ).cast("bigint").alias("parsed_trade_count"),
 
             F.coalesce(
                 F.col("valid_trade_count"),
-                F.lit(0)).cast("bigint").alias("valid_trade_count"),
+                F.lit(0)
+            ).cast("bigint").alias("valid_trade_count"),
 
             F.coalesce(
                 F.col("new_trade_count"),
-                F.lit(0)).cast("bigint").alias("new_trade_count"),
+                F.lit(0)
+            ).cast("bigint").alias("new_trade_count"),
 
             F.lit("SUCCESS").alias("status")
         )
     )
 
-    df_ledger_updates.writeTo(
-        ledger_table
-    ).append()
+    df_ledger_updates.writeTo(ledger_table).append()
 
     logger.info(
         "Updated processing ledger with %d successful file record(s).",
@@ -659,7 +703,7 @@ def write_processing_ledger(
 
 
 # ==================================================================
-#   Pipeline Orchestration, Failure Handling and Resource Cleanup
+# Pipeline Orchestration, Failure Handling and Resource Cleanup
 # ==================================================================
 
 def run_silver_pipeline(
@@ -674,7 +718,6 @@ def run_silver_pipeline(
     df_new_per_file = None
 
     try:
-
         # Identify unprocessed Bronze files
 
         df_unprocessed_files = get_unprocessed_files(
@@ -691,12 +734,10 @@ def run_silver_pipeline(
         )
 
         if unprocessed_count == 0:
-
             logger.info(
                 "No unprocessed Bronze files found. "
                 "Pipeline exiting gracefully (0 writes)."
             )
-
             return
 
         # Read and parse Bronze records
@@ -707,36 +748,25 @@ def run_silver_pipeline(
             df_unprocessed_files
         ).cache()
 
-        #  Calculate file metrics
+        # Calculate file metrics
 
-        df_file_msg_metrics = compute_file_message_metrics(
-            df_bronze_batch
-        )
+        df_file_msg_metrics = compute_file_message_metrics(df_bronze_batch)
 
-        #  Validate Bronze messages
+        # Validate Bronze messages
 
-        validate_bronze_messages(
-            df_file_msg_metrics
-        )
+        validate_bronze_messages(df_file_msg_metrics)
 
         # Extract market trades
 
-        df_extracted = extract_market_trades(
-            df_bronze_batch
-        )
+        df_extracted = extract_market_trades(df_bronze_batch)
 
         # Normalize data types
 
-        df_silver_typed = cast_and_normalize_trades(
-            df_extracted
-        )
+        df_silver_typed = cast_and_normalize_trades(df_extracted)
 
         # Validate all extracted trade records
-        # This happens BEFORE deduplication.
 
-        validate_silver_quality(
-            df_silver_typed
-        )
+        validate_silver_quality(df_silver_typed)
 
         # Deduplicate within the incoming batch
 
@@ -744,9 +774,7 @@ def run_silver_pipeline(
             df_silver_dedup,
             before_count,
             after_count
-        ) = deduplicate_trades(
-            df_silver_typed
-        )
+        ) = deduplicate_trades(df_silver_typed)
 
         # Verify deduplication
 
@@ -778,13 +806,9 @@ def run_silver_pipeline(
 
         new_silver_count = df_silver_new.count()
 
-        logger.info(
-            "Unseen Silver trades to append: %d",
-            new_silver_count
-        )
+        logger.info("Unseen Silver trades to append: %d", new_silver_count)
 
         # Calculate new trades per file
-        # Materialize before Silver commit.
 
         df_new_per_file = (
             df_silver_new
@@ -811,9 +835,7 @@ def run_silver_pipeline(
             schema=new_per_file_schema
         )
 
-        logger.info(
-            "Per-file new trade metrics preserved independently."
-        )
+        logger.info("Per-file new trade metrics preserved independently.")
 
         # Commit Silver first
 
@@ -823,7 +845,7 @@ def run_silver_pipeline(
             new_silver_count
         )
 
-        # Commit processing ledger SECOND
+        # Commit processing ledger second
 
         write_processing_ledger(
             df_unprocessed_files,
@@ -834,18 +856,14 @@ def run_silver_pipeline(
             unprocessed_count
         )
 
-        logger.info(
-            "Coinbase Silver pipeline processing completed successfully."
-        )
+        logger.info("Coinbase Silver pipeline processing completed successfully.")
 
     except Exception as exc:
-
         logger.error(
             "Coinbase Silver pipeline failed: %s",
             exc,
             exc_info=True
         )
-
         raise
 
     finally:
@@ -863,53 +881,30 @@ def run_silver_pipeline(
 
 
 # ===================================
-#   Pipeline Execution Entry Point
+# Pipeline Execution Entry Point
 # ===================================
 
 def main() -> None:
 
-    spark = create_spark_session(
-        WAREHOUSE_PATH
-    )
+    spark, glue_context = create_spark_session(WAREHOUSE_PATH)
 
-    glue_context = GlueContext(
-        spark.sparkContext
-    )
+    job = Job(glue_context)
 
-    job = Job(
-        glue_context
-    )
-
-    job.init(
-        JOB_NAME,
-        args
-    )
+    job.init(JOB_NAME, args)
 
     try:
 
-        logger.info(
-            "Starting AWS Glue job '%s'...",
-            JOB_NAME
-        )
+        logger.info("Starting AWS Glue job '%s'...", JOB_NAME)
 
-        run_silver_pipeline(
-            spark
-        )
+        run_silver_pipeline(spark)
 
         job.commit()
 
-        logger.info(
-            "AWS Glue job '%s' completed and committed successfully.",
-            JOB_NAME
-        )
+        logger.info("AWS Glue job '%s' completed and committed successfully.", JOB_NAME)
 
     except Exception:
 
-        logger.error(
-            "AWS Glue job '%s' aborted due to pipeline failure.",
-            JOB_NAME
-        )
-
+        logger.error("AWS Glue job '%s' aborted due to pipeline failure.", JOB_NAME)
         raise
 
 

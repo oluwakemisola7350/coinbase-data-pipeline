@@ -7,3 +7,10 @@ target/
 dbt_packages/
 logs/
 dbt_internal_packages/
+# Python artifacts
+__pycache__/
+*.py[cod]
+
+# AWS Lambda deployment artifacts
+aws/lambda/**/package/
+aws/lambda/**/deployment.zip
