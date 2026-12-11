@@ -1,0 +1,174 @@
+{
+    "Comment": "Coinbase market-trade ingestion, Iceberg lakehouse processing, and dbt Cloud Gold transformation with sequential execution, run-status polling, and failure handling.",
+    "StartAt": "InvokeCoinbaseIngestion",
+    "States": {
+        "InvokeCoinbaseIngestion": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "OutputPath": "$.Payload",
+            "Parameters": {
+                "FunctionName": "arn:aws:lambda:eu-north-1:678360599500:function:coinbase-websocket-ingestion",
+                "Payload": {}
+            },
+            "Next": "RunBronzeGlueJob",
+            "TimeoutSeconds": 150,
+            "Catch": [
+                {
+                    "ErrorEquals": [
+                        "States.ALL"
+                    ],
+                    "Next": "PipelineFailed",
+                    "ResultPath": "$.error"
+                }
+            ]
+        },
+        "RunBronzeGlueJob": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::glue:startJobRun.sync",
+            "Parameters": {
+                "JobName": "coinbase_bronze_pipeline.py"
+            },
+            "Next": "RunSilverGlueJob",
+            "TimeoutSeconds": 900,
+            "Catch": [
+                {
+                    "ErrorEquals": [
+                        "States.ALL"
+                    ],
+                    "Next": "PipelineFailed",
+                    "ResultPath": "$.error"
+                }
+            ]
+        },
+        "RunSilverGlueJob": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::glue:startJobRun.sync",
+            "Parameters": {
+                "JobName": "coinbase_silver_pipeline"
+            },
+            "Next": "TriggerDbtCloudBuild",
+            "TimeoutSeconds": 900,
+            "Catch": [
+                {
+                    "ErrorEquals": [
+                        "States.ALL"
+                    ],
+                    "Next": "PipelineFailed",
+                    "ResultPath": "$.error"
+                }
+            ]
+        },
+        "TriggerDbtCloudBuild": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::http:invoke",
+            "Parameters": {
+                "ApiEndpoint": "https://co061.us1.dbt.com/api/v2/accounts/70506183179589/jobs/70506183148749/run/",
+                "Method": "POST",
+                "InvocationConfig": {
+                    "ConnectionArn": "arn:aws:events:eu-north-1:678360599500:connection/coinbase-dbt-cloud-connection/271657cb-1670-4182-bf0a-c75f0e7d9d11"
+                },
+                "Headers": {
+                    "Content-Type": "application/json"
+                },
+                "RequestBody": {
+                    "cause": "Triggered by AWS Step Functions after Silver Glue job completed"
+                }
+            },
+            "ResultSelector": {
+                "runId.$": "$.ResponseBody.data.id"
+            },
+            "ResultPath": "$.dbtRun",
+            "Next": "WaitBeforeDbtPoll",
+            "TimeoutSeconds": 60,
+            "Catch": [
+                {
+                    "ErrorEquals": [
+                        "States.ALL"
+                    ],
+                    "Next": "PipelineFailed",
+                    "ResultPath": "$.error"
+                }
+            ]
+        },
+        "WaitBeforeDbtPoll": {
+            "Type": "Wait",
+            "Seconds": 30,
+            "Next": "PollDbtCloudRun"
+        },
+        "PollDbtCloudRun": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::http:invoke",
+            "Parameters": {
+                "ApiEndpoint.$": "States.Format('https://co061.us1.dbt.com/api/v2/accounts/70506183179589/runs/{}/', $.dbtRun.runId)",
+                "Method": "GET",
+                "InvocationConfig": {
+                    "ConnectionArn": "arn:aws:events:eu-north-1:678360599500:connection/coinbase-dbt-cloud-connection/271657cb-1670-4182-bf0a-c75f0e7d9d11"
+                },
+                "Headers": {
+                    "Content-Type": "application/json"
+                }
+            },
+            "ResultSelector": {
+                "status.$": "$.ResponseBody.data.status"
+            },
+            "ResultPath": "$.dbtStatus",
+            "Next": "CheckDbtRunStatus",
+            "TimeoutSeconds": 60,
+            "Catch": [
+                {
+                    "ErrorEquals": [
+                        "States.ALL"
+                    ],
+                    "Next": "PipelineFailed",
+                    "ResultPath": "$.error"
+                }
+            ]
+        },
+        "CheckDbtRunStatus": {
+            "Type": "Choice",
+            "Choices": [
+                {
+                    "Variable": "$.dbtStatus.status",
+                    "NumericEquals": 10,
+                    "Next": "PipelineSucceeded"
+                },
+                {
+                    "Variable": "$.dbtStatus.status",
+                    "NumericEquals": 1,
+                    "Next": "WaitBeforeDbtPoll"
+                },
+                {
+                    "Variable": "$.dbtStatus.status",
+                    "NumericEquals": 2,
+                    "Next": "WaitBeforeDbtPoll"
+                },
+                {
+                    "Variable": "$.dbtStatus.status",
+                    "NumericEquals": 3,
+                    "Next": "WaitBeforeDbtPoll"
+                },
+                {
+                    "Variable": "$.dbtStatus.status",
+                    "NumericEquals": 20,
+                    "Next": "PipelineFailed"
+                },
+                {
+                    "Variable": "$.dbtStatus.status",
+                    "NumericEquals": 30,
+                    "Next": "PipelineFailed"
+                }
+            ],
+            "Default": "PipelineFailed"
+        },
+        "PipelineSucceeded": {
+            "Type": "Succeed"
+        },
+        "PipelineFailed": {
+            "Type": "Fail",
+            "Error": "CoinbasePipelineExecutionFailed",
+            "Cause": "A pipeline task failed and its configured failure handler was invoked."
+        }
+    },
+    "QueryLanguage": "JSONPath",
+    "TimeoutSeconds": 2400
+}
